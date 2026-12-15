@@ -69,6 +69,9 @@ const defaultConfig = {
     maxAttempts: 0
   },
 
+  // ขนาดสูงสุดของข้อมูลที่ buffer ไว้ระหว่างรอต่อ Micros (bytes) — เกินแล้วตัด SmartConnector
+  maxPendingBytes: 1024 * 1024,
+
   logLevel: 'info',
   logFile: path.join(__dirname, 'micros-proxy.log')
 };
@@ -484,15 +487,47 @@ const proxyServer = net.createServer((eboSocket) => {
   let microsConnected = false;
   let reconnectAttempts = 0;
 
+  // ข้อมูลจาก SmartConnector ที่มาระหว่างรอต่อ Micros (ตอนเริ่ม / ตอน reconnect)
+  // เก็บไว้แล้วส่งต่อเมื่อต่อสำเร็จ — ไม่ทิ้ง byte ไหน
+  const pendingToMicros = [];
+  let pendingBytes = 0;
+
+  function forwardToMicros(data) {
+    if (microsConnected) {
+      microsSocket.write(data);
+      return;
+    }
+    if (pendingBytes + data.length > config.maxPendingBytes) {
+      stats.errors++;
+      log('error', `Pending buffer exceeded ${config.maxPendingBytes} bytes while waiting for Micros — closing SmartConnector`);
+      eboSocket.destroy();
+      return;
+    }
+    pendingToMicros.push(data);
+    pendingBytes += data.length;
+    log('debug', `Buffered ${data.length} bytes (pending: ${pendingBytes}) — Micros not connected`);
+  }
+
+  function flushPendingToMicros() {
+    if (pendingToMicros.length === 0) return;
+    log('info', `Flushing ${pendingBytes} buffered bytes to Micros POS`);
+    for (const chunk of pendingToMicros) microsSocket.write(chunk);
+    pendingToMicros.length = 0;
+    pendingBytes = 0;
+  }
+
+  // ผูก handler ครั้งเดียว — ถ้าส่ง callback ใน connect() ทุกครั้ง listener จะสะสมตอน reconnect
+  microsSocket.on('connect', () => {
+    microsConnected = true;
+    reconnectAttempts = 0;
+    log('info', `Connected to Micros POS`);
+    flushPendingToMicros();
+    log('info', `Proxy active: SmartConnector <-> Micros POS`);
+  });
+
   function connectToMicros() {
     log('info', `Connecting to Micros POS ${config.micros.host}:${config.micros.port}...`);
-    
-    microsSocket.connect(config.micros.port, config.micros.host, () => {
-      microsConnected = true;
-      reconnectAttempts = 0;
-      log('info', `Connected to Micros POS`);
-      log('info', `Proxy active: SmartConnector <-> Micros POS`);
-    });
+    microsSocket.connect(config.micros.port, config.micros.host);
   }
 
   connectToMicros();
@@ -501,10 +536,8 @@ const proxyServer = net.createServer((eboSocket) => {
   eboSocket.on('data', (data) => {
     stats.bytesFromEbo += data.length;
 
-    // 1. Forward ทุก byte ไปให้ Micros (ไม่แก้ไข)
-    if (microsConnected) {
-      microsSocket.write(data);
-    }
+    // 1. Forward ทุก byte ไปให้ Micros (ไม่แก้ไข) — ถ้ายังไม่ต่อ จะ buffer ไว้ก่อน
+    forwardToMicros(data);
 
     // 2. อ่าน parse เก็บข้อมูล (ไม่กระทบ traffic)
     const messages = eboFrameBuffer.append(data);

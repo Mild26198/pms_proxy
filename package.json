@@ -9,9 +9,19 @@
     "test": "node test-client.js"
   },
   "dependencies": {
-    "better-sqlite3": "^11.0.0",
-    "axios": "^1.7.0"
+    "axios": "^1.22.0",
+    "better-sqlite3": "^12.0.0"
   },
-  "keywords": ["micros", "fias", "pms", "hotel", "smartconnector", "ecostruxure"],
-  "license": "MIT"
+  "keywords": [
+    "micros",
+    "fias",
+    "pms",
+    "hotel",
+    "smartconnector",
+    "ecostruxure"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
 }

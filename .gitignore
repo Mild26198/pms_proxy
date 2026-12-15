@@ -5,3 +5,4 @@ node_modules/
 *.db-wal
 .env
 .env.*
+dist/
